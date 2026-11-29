@@ -75,6 +75,10 @@
     position:absolute;right:12px;top:50%;transform:translateY(-50%);font-size:11px;color:var(--dim);
     border:1px solid var(--line);border-radius:5px;padding:2px 6px;background:var(--bg2);font-family:inherit;
   }
+  .qhelp{margin:-4px 0 12px;font-size:12.5px;line-height:1.6;color:var(--dim)}
+  .qhelp b{color:var(--sub);font-weight:700}
+  .qhelp.warn{color:var(--warn);font-weight:600}
+  .qhelp.warn b{color:var(--txt)}
   .filters{display:flex;flex-direction:column;gap:9px;margin-bottom:8px}
   .frow{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
   .flabel{font-size:11px;font-weight:700;color:var(--dim);letter-spacing:.4px;min-width:52px}
@@ -202,10 +206,11 @@
   <div class="controls">
     <div class="search">
       <svg class="sicon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-      <input id="q" type="search" placeholder="검색 / Search — 공고명, 기관, 지원대상, 메모, 태그…" autocomplete="off">
+      <input id="q" type="search" placeholder="공고명·기관·지원대상·메모·태그 검색식 — 예: (창업+청년)*!대출" autocomplete="off" aria-describedby="qhint">
       <kbd>/</kbd>
     </div>
   </div>
+  <p class="qhelp" id="qhint" aria-live="polite"></p>
 
   <div class="filters">
     <div class="frow"><span class="flabel">분류</span><span id="fKind"></span></div>
@@ -366,9 +371,73 @@ function normalize(o){
   };
 }
 
+/* ===================== 검색식 =====================
+   +  또는(OR)    *  그리고(AND)    !  제외(NOT)    ( ) 묶기    "…" 구절    띄어쓰기 = 그리고
+   영문 대문자 AND·OR·NOT 도 같은 뜻. 계산 순서는 ! → * → + (특허 검색식과 같음).
+   입력 중인 식(끝에 남은 연산자, 안 닫은 괄호·따옴표)은 고쳐 읽고 안내만 띄웁니다. */
+const QSEP=/[\s+*!()"“”]/;
+function lexQ(src,W){
+  const T=[]; let i=0; const n=src.length;
+  while(i<n){
+    const c=src[i];
+    if(/\s/.test(c)){ i++; continue; }
+    if('+*!()'.includes(c)){ T.push({t:c}); i++; continue; }
+    if('"“”'.includes(c)){
+      let j=i+1; while(j<n && !'"“”'.includes(src[j])) j++;
+      if(j>=n) W.push('따옴표가 닫히지 않아 끝까지 한 구절로 찾습니다');
+      const w=src.slice(i+1,j).trim(); if(w) T.push({t:'w',w}); i=j+1; continue;
+    }
+    let j=i; while(j<n && !QSEP.test(src[j])) j++;
+    const w=src.slice(i,j);
+    T.push(w==='AND'?{t:'*'}:w==='OR'?{t:'+'}:w==='NOT'?{t:'!'}:{t:'w',w}); i=j;
+  }
+  return T;
+}
+function parseQ(src){
+  const W=[], T=lexQ(src,W); let k=0;
+  const eat=t=>T[k]&&T[k].t===t?(k++,true):false;
+  const AND=(a,b)=>a&&b?{and:[a,b]}:a||b, OR=(a,b)=>a&&b?{or:[a,b]}:a||b;
+  function prim(){
+    const x=T[k]; if(!x) return null;
+    if(x.t==='w'){ k++; const w=x.w.toLowerCase(); return {w, ns:w.replace(/\s+/g,''), o:x.w}; }
+    if(x.t==='('){ k++; const e=or(); if(!eat(')')) W.push("닫는 괄호 ')'가 없어 식 끝에서 닫았습니다"); return e; }
+    return null;
+  }
+  function not(){ if(eat('!')){ const e=not(); return e?{not:e}:null; } return prim(); }
+  function and(){ let l=not(); for(;;){ const x=T[k]; if(!x||x.t==='+'||x.t===')') return l; eat('*'); l=AND(l,not()); } }
+  function or(){ let l=and(); while(eat('+')) l=OR(l,and()); return l; }
+  let e=or();
+  while(k<T.length){ k++; W.push("여는 괄호 없는 ')'는 빼고 찾습니다"); e=AND(e,or()); }
+  return {e, W, ops:T.some(x=>x.t!=='w')||T.length>1};
+}
+const evalQ=(e,h)=>e.w!==undefined?h.includes(e.ns):e.not?!evalQ(e.not,h)
+  :e.and?evalQ(e.and[0],h)&&evalQ(e.and[1],h):evalQ(e.or[0],h)||evalQ(e.or[1],h);
+/* 사람이 읽는 해석 — (창업 OR 청년) AND NOT 대출 */
+function showQ(e,p){
+  p=p||0;
+  if(e.w!==undefined) return QSEP.test(e.o)||/^(AND|OR|NOT)$/.test(e.o)?`"${e.o}"`:e.o;
+  if(e.not) return 'NOT '+showQ(e.not,3);
+  const [op,lv,a]=e.and?[' AND ',2,e.and]:[' OR ',1,e.or];
+  const t=showQ(a[0],lv)+op+showQ(a[1],lv); return p>lv?`(${t})`:t;
+}
+let QC={src:null};
+function qExpr(){
+  const src=document.getElementById('q').value.trim();
+  if(QC.src!==src) QC={src, ...(src?parseQ(src):{e:null,W:[],ops:false})};
+  return QC;
+}
+const QHELP='검색식: <b>+</b> 또는 · <b>*</b> 그리고 · <b>!</b> 제외 · <b>( )</b> 묶기 · <b>"…"</b> 구절 · 띄어쓰기는 그리고 (AND·OR·NOT 도 가능) — 예) <b>(창업+청년)*!대출</b>';
+function qHint(){
+  const el=document.getElementById('qhint'); if(!el) return;
+  const Q=qExpr();
+  const read=Q.e&&Q.ops?` · 해석: <b>${esc(showQ(Q.e))}</b>`:'';
+  if(Q.W.length){ el.className='qhelp warn'; el.innerHTML=esc([...new Set(Q.W)].join(' · '))+read; }
+  else{ el.className='qhelp'; el.innerHTML=Q.e&&Q.ops?read.slice(3):QHELP; }
+}
+
 /* ===================== 렌더 ===================== */
 function visible(){
-  const kw = document.getElementById('q').value.trim().toLowerCase();
+  const Q = qExpr();
   return (ITEMS.list||[]).filter(it=>{
     if((CFG.dismissed||[]).includes(it.link)) return false;
     const uv = u(it.link);
@@ -384,9 +453,11 @@ function visible(){
       if(filterDue==='d30'   && !(d!==null && d>=0 && d<=30)) return false;
       if(filterDue==='dated' && d===null) return false;
     }
-    if(kw){
-      const hay = [it.title,it.org,it.target,it.kind,it.period,uv.memo,(uv.tags||[]).join(' ')].join(' ').toLowerCase();
-      if(!hay.includes(kw)) return false;
+    if(Q.e){
+      // 띄어쓰기 무시: '청년창업' = '청년 창업'
+      const hay = [it.title,it.org,it.target,it.kind,kindOf(it.kind).label,it.period,it.status,uv.memo,(uv.tags||[]).join(' ')]
+        .filter(Boolean).join(' ').toLowerCase().replace(/\s+/g,'');
+      if(!evalQ(Q.e,hay)) return false;
     }
     return true;
   });
@@ -492,7 +563,7 @@ function rowHTML(it){
 }
 
 function render(){
-  renderStats(); renderFilters();
+  renderStats(); renderFilters(); qHint();
   document.getElementById('sort').value = CFG.sort;
   document.getElementById('pickedBtn').classList.toggle('primary', pickedOnly);
   document.getElementById('updated').innerHTML = ITEMS.at
