@@ -3,7 +3,7 @@
   "short_name": "SBIZ 지원사업",
   "description": "소상공인24 지원사업 통합조회 — 신청가능 공고를 마감 임박 순으로",
   "lang": "ko",
-  "id": "./",
+  "id": "/sbiz24/",
   "start_url": "./?source=pwa",
   "scope": "./",
   "display": "standalone",

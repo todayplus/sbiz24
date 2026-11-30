@@ -2,7 +2,7 @@
    - 페이지(index.html): 네트워크 우선 → 실패하면 저장본 (새 버전이 바로 반영되도록)
    - 아이콘·매니페스트: 저장본 우선, 뒤에서 갱신
    - 공고 수집(워커 주소 등 다른 도메인): 손대지 않음 — 공고 목록은 브라우저 저장소에 따로 보관됩니다 */
-const VERSION = 'sbiz-v1';
+const VERSION = 'sbiz-v2';
 const CORE = ['./', './index.html', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png',
   './icons/apple-touch-icon.png', './icons/favicon-32.png'];
@@ -13,7 +13,7 @@ self.addEventListener('install', e => {
 
 self.addEventListener('activate', e => {
   e.waitUntil(
-    caches.keys().then(keys => Promise.all(keys.filter(k => k !== VERSION).map(k => caches.delete(k))))
+    caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('sbiz-') && k !== VERSION).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
