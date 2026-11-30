@@ -5,6 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SBIZ_소상공인·중소기업 지원사업 대시보드 | SBIZ Support Program Dashboard</title>
 <meta name="description" content="SBIZ_소상공인24 지원사업 통합조회 — 신청가능 공고를 마감 임박 순으로">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0d1117" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f4f6fb" media="(prefers-color-scheme: light)">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="SBIZ 지원사업">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <style>
   :root{
     --bg:#0d1117; --bg2:#111826; --card:#161d2b; --card2:#1c2434;
@@ -32,7 +41,10 @@
                      radial-gradient(800px 500px at 92% 0%, rgba(34,211,167,.10), transparent 55%);
     background-attachment:fixed;
   }
-  .wrap{max-width:1320px;margin:0 auto;padding:32px 20px 60px}
+  .wrap{max-width:1320px;margin:0 auto;padding:calc(32px + env(safe-area-inset-top)) calc(20px + env(safe-area-inset-right)) calc(60px + env(safe-area-inset-bottom)) calc(20px + env(safe-area-inset-left))}
+  .offline{display:none;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(245,166,35,.16);color:var(--warn);margin-left:6px;vertical-align:middle}
+  body.is-offline .offline{display:inline-block}
+  [hidden]{display:none!important}
 
   header{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;flex-wrap:wrap;margin-bottom:18px}
   h1{font-size:25px;font-weight:800;letter-spacing:-.5px}
@@ -170,10 +182,10 @@
   .toast .undo:hover{border-color:var(--accent)}
 
   @media(max-width:600px){
-    .wrap{padding:22px 14px 44px}h1{font-size:20px}
+    .wrap{padding:calc(22px + env(safe-area-inset-top)) 14px calc(44px + env(safe-area-inset-bottom))}h1{font-size:20px}
     .row{flex-direction:column}.ractions{align-self:flex-end}
   }
-  @media print{.toolbar,.controls,.filters,.sortbar,.ractions,.mask,.toast,.more{display:none!important}body{background:#fff}}
+  @media print{.offline,.toolbar,.controls,.filters,.sortbar,.ractions,.mask,.toast,.more{display:none!important}body{background:#fff}}
 </style>
 </head>
 <body>
@@ -184,7 +196,7 @@
       <span>소상공인24 지원사업 통합조회 · Support Program Dashboard</span>
     </h1>
     <div class="updated">
-      <span id="updated">불러오지 않음</span><br>
+      <span id="updated">불러오지 않음</span><span class="offline">오프라인</span><br>
       <a href="https://www.sbiz24.kr/#/combinePbancList" target="_blank" rel="noopener noreferrer" style="color:var(--dim)">원본 sbiz24 바로가기 ↗</a>
     </div>
   </header>
@@ -193,6 +205,7 @@
     <button class="btn primary" id="loadBtn">↻ 공고 불러오기</button>
     <button class="btn sm" id="pickedBtn">⭐ 관심공고만</button>
     <span class="spacer"></span>
+    <button class="btn sm" id="installBtn" hidden>📲 앱 설치</button>
     <button class="btn sm" id="themeBtn">🌗 자동</button>
     <button class="btn sm" id="csvBtn">⬇ CSV</button>
     <button class="btn sm" id="exportBtn">⬇ 내보내기</button>
@@ -335,6 +348,10 @@ function feedUrl(){
 async function load(manual){
   const url = feedUrl();
   if(!url){ toast('공고 주소가 설정되지 않았습니다 — ⚙️ 설정에서 지정하세요'); return; }
+  if(!navigator.onLine){
+    if(manual) toast('오프라인입니다 — 마지막으로 불러온 공고를 보여줍니다');
+    return;
+  }
   const btn = document.getElementById('loadBtn');
   btn.disabled = true; btn.textContent = '불러오는 중…';
   try{
@@ -349,7 +366,8 @@ async function load(manual){
     render();
     toast(`공고 ${ITEMS.list.length}건을 불러왔습니다`);
   }catch(e){
-    toast('불러오지 못했습니다 · ' + (e.name==='TimeoutError' ? '시간초과' : (e.message||'연결실패')));
+    if(e instanceof TypeError || !navigator.onLine){ if(manual) toast('인터넷에 연결되지 않아 저장된 공고를 그대로 보여줍니다'); }
+    else toast('불러오지 못했습니다 · ' + (e.name==='TimeoutError' ? '시간초과' : (e.message||'연결실패')));
   }finally{
     btn.disabled = false; btn.textContent = '↻ 공고 불러오기';
   }
@@ -770,6 +788,51 @@ document.getElementById('resetBtn').addEventListener('click', ()=>{
   saveUser(); put(K_HITS,HITS); saveCfg(); render(); toast('초기화했습니다');
 });
 
+/* ===================== PWA (설치·오프라인) ===================== */
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
+let installEvt = null;
+const installBtn = document.getElementById('installBtn');
+
+window.addEventListener('beforeinstallprompt', e=>{
+  e.preventDefault(); installEvt = e; installBtn.hidden = false;
+});
+window.addEventListener('appinstalled', ()=>{
+  installEvt = null; installBtn.hidden = true; toast('앱으로 설치했습니다');
+});
+installBtn.addEventListener('click', async ()=>{
+  if(installEvt){
+    installEvt.prompt();
+    const r = await installEvt.userChoice.catch(()=>null);
+    installEvt = null;
+    if(r?.outcome!=='accepted') installBtn.hidden = false; else installBtn.hidden = true;
+    return;
+  }
+  openModal(`
+    <h3>홈 화면에 추가</h3>
+    <div class="sub">아이폰·아이패드 Safari에서는 다음 순서로 설치합니다.</div>
+    <div class="field">1. 아래쪽(아이패드는 위쪽)의 <b>공유</b> 버튼(네모에서 위로 향한 화살표)을 누릅니다.<br>
+      2. <b>홈 화면에 추가</b>를 고릅니다.<br>
+      3. 오른쪽 위 <b>추가</b>를 누르면 홈 화면에 앱 아이콘이 생깁니다.</div>
+    <div class="field"><div class="hint">Safari가 아닌 브라우저에서는 메뉴가 보이지 않을 수 있습니다.</div></div>
+    <div class="modal-actions"><button class="btn primary" data-x="cancel">확인</button></div>`);
+});
+if(isIOS() && !isStandalone()) installBtn.hidden = false;
+
+function netState(){ document.body.classList.toggle('is-offline', !navigator.onLine); }
+window.addEventListener('offline', ()=>{ netState(); toast('오프라인 — 저장된 공고로 계속 볼 수 있습니다'); });
+window.addEventListener('online', ()=>{
+  netState();
+  const stale = !ITEMS?.at || (Date.now()-ITEMS.at > 6*3600*1000);
+  if(CFG?.autoLoad && CFG.feed && stale) load(false);
+});
+
+if('serviceWorker' in navigator && location.protocol!=='file:'){
+  window.addEventListener('load', ()=>{
+    navigator.serviceWorker.register('sw.js').catch(()=>{});
+  });
+}
+
 /* ===================== 시작 ===================== */
 function boot(){
   CFG   = Object.assign(structuredClone(DEFAULT_CFG), j(K_CFG, DEFAULT_CFG));
@@ -777,6 +840,7 @@ function boot(){
   USER  = j(K_USER, {});
   HITS  = j(K_HITS, {});
   applyTheme();
+  netState();
   render();
   const stale = !ITEMS.at || (Date.now()-ITEMS.at > 6*3600*1000);
   if(CFG.autoLoad && CFG.feed && stale) load(false);
